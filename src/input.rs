@@ -73,15 +73,40 @@ fn keypad(keysym: u32, application: bool) -> Option<&'static str> {
     })
 }
 
-pub fn key_sequence(x: &X11, detail: u8, state: u16, term: &Terminal) -> Vec<u8> {
+pub fn keysym_for(x: &X11, detail: u8, state: u16) -> u32 {
     let idx = detail.saturating_sub(x.min_keycode) as usize;
     let level = if state & (SHIFT | LOCK) != 0 { 1 } else { 0 };
-    let keysym = x
-        .keysyms
+    x.keysyms
         .get(idx)
         .and_then(|v| v.get(level).or_else(|| v.first()))
         .copied()
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Copy,
+    Paste,
+}
+
+pub fn shortcut(keysym: u32, state: u16) -> Option<Shortcut> {
+    let ctrl = state & CONTROL != 0;
+    let shift = state & SHIFT != 0;
+    if ctrl && shift && keysym < 128 {
+        match (keysym as u8).to_ascii_lowercase() {
+            b'c' => return Some(Shortcut::Copy),
+            b'v' => return Some(Shortcut::Paste),
+            _ => {}
+        }
+    }
+    if !ctrl && shift && keysym == 0xff63 {
+        return Some(Shortcut::Paste);
+    }
+    None
+}
+
+pub fn key_sequence(x: &X11, detail: u8, state: u16, term: &Terminal) -> Vec<u8> {
+    let keysym = keysym_for(x, detail, state);
 
     if keysym == 0 {
         return Vec::new();

@@ -79,6 +79,12 @@ fn grid_row(term: &Terminal, screen_row: usize) -> usize {
     }
 }
 
+fn hyperlink_at(term: &Terminal, col: usize, row: usize) -> Option<String> {
+    let cell = term.grid.displayed_line(row).get(col)?;
+    let key = cell.attrs.hyperlink?;
+    term.hyperlinks.get(&key).map(|(uri, _)| uri.clone())
+}
+
 fn mouse_col_row(x: &X11, px: i16, py: i16, cw: usize, ch: usize) -> (u16, u16) {
     let col = (px.max(0) as usize / cw.max(1)).min(x.width / cw.max(1));
     let row = (py.max(0) as usize / ch.max(1)).min(x.height / ch.max(1));
@@ -135,7 +141,8 @@ fn main() -> Result<()> {
     let mut focused = true;
     let mut last_title = cfg.title.clone();
 
-    while !pty.try_wait().is_some() {
+    let mut should_exit = false;
+    while !pty.try_wait().is_some() && !should_exit {
         let n = unsafe {
             libc::poll(
                 fds.as_mut_ptr(),
@@ -182,9 +189,23 @@ fn main() -> Result<()> {
         while let Some(ev) = x.conn.poll_for_event()? {
             match ev {
                 Event::KeyPress(ev) => {
-                    let seq = input::key_sequence(&x, ev.detail, ev.state.bits(), &term);
-                    if !seq.is_empty() {
-                        pty.write_all(&seq)?;
+                    let state = ev.state.bits();
+                    let keysym = input::keysym_for(&x, ev.detail, state);
+                    match input::shortcut(keysym, state) {
+                        Some(input::Shortcut::Copy) => {
+                            let text = term.selection.text(&term.grid);
+                            if !text.is_empty() {
+                                x.set_selection(x.clipboard_atom, text.clone().into_bytes());
+                                x.set_selection(x.primary_atom, text.into_bytes());
+                            }
+                        }
+                        Some(input::Shortcut::Paste) => x.request_paste(x.clipboard_atom),
+                        None => {
+                            let seq = input::key_sequence(&x, ev.detail, state, &term);
+                            if !seq.is_empty() {
+                                pty.write_all(&seq)?;
+                            }
+                        }
                     }
                 }
                 Event::ButtonPress(ev) => {
@@ -209,13 +230,17 @@ fn main() -> Result<()> {
                                 let seq = mouse_sequence(MouseKind::Press, 2, col, row, ev.state.bits(), term.mouse_mode.sgr());
                                 pty.write_all(&seq)?;
                             } else {
-                                x.request_paste();
+                                x.request_paste(x.primary_atom);
                             }
                         }
                         1 => {
                             if term.mouse_mode.enabled() {
                                 let seq = mouse_sequence(MouseKind::Press, 1, col, row, ev.state.bits(), term.mouse_mode.sgr());
                                 pty.write_all(&seq)?;
+                            } else if ev.state.bits() & 4 != 0 {
+                                if let Some(uri) = hyperlink_at(&term, col as usize, row as usize) {
+                                    std::process::Command::new("xdg-open").arg(uri).spawn().ok();
+                                }
                             } else {
                                 term.selection.begin(Point { row: grid_row(&term, row as usize), col: col as usize });
                                 term.dirty = true;
@@ -239,6 +264,7 @@ fn main() -> Result<()> {
                         term.selection.finish();
                         let text = term.selection.text(&term.grid);
                         if !text.is_empty() {
+                            x.set_selection(x.clipboard_atom, text.clone().into_bytes());
                             x.set_selection(x.primary_atom, text.into_bytes());
                         }
                         term.dirty = true;
@@ -246,7 +272,7 @@ fn main() -> Result<()> {
                 }
                 Event::MotionNotify(ev) => {
                     let (col, row) = mouse_col_row(&x, ev.event_x, ev.event_y, cw, ch);
-                    if term.selection.selecting && ev.state.bits() & 1 != 0 {
+                    if term.selection.selecting {
                         term.selection.update(Point { row: grid_row(&term, row as usize), col: col as usize });
                         term.dirty = true;
                     } else if term.mouse_mode.enabled() {
@@ -269,7 +295,7 @@ fn main() -> Result<()> {
                 }
                 Event::ClientMessage(ev) => {
                     if ev.data.as_data32().first() == Some(&x.wm_delete) {
-                        break;
+                        should_exit = true;
                     }
                 }
                 Event::SelectionRequest(ev) => x.handle_selection_request(&ev),
@@ -288,6 +314,9 @@ fn main() -> Result<()> {
                 }
                 Event::MappingNotify(_) => {}
                 _ => {}
+            }
+            if should_exit {
+                break;
             }
         }
 

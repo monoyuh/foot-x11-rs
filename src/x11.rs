@@ -27,7 +27,9 @@ pub struct X11 {
     pub clipboard_atom: u32,
     pub primary_atom: u32,
     pub targets_atom: u32,
-    pub selection_data: Vec<u8>,
+    pub primary_data: Vec<u8>,
+    pub clipboard_data: Vec<u8>,
+    pub paste_property: u32,
     pub pending_paste: Option<Vec<u8>>,
 }
 
@@ -180,7 +182,9 @@ impl X11 {
             clipboard_atom,
             primary_atom,
             targets_atom,
-            selection_data: Vec::new(),
+            primary_data: Vec::new(),
+            clipboard_data: Vec::new(),
+            paste_property: primary_atom,
             pending_paste: None,
         })
     }
@@ -193,7 +197,11 @@ impl X11 {
     }
 
     pub fn set_selection(&mut self, which: u32, data: Vec<u8>) {
-        self.selection_data = data;
+        if which == self.clipboard_atom {
+            self.clipboard_data = data;
+        } else {
+            self.primary_data = data;
+        }
         let _ = self
             .conn
             .set_selection_owner(self.window, which, x11rb::CURRENT_TIME);
@@ -208,11 +216,14 @@ impl X11 {
             }
             (ev.property, bytes)
         } else if ev.target == self.utf8_string || ev.target == AtomEnum::STRING.into() {
-            if ev.selection == self.primary_atom || ev.selection == self.clipboard_atom {
-                (ev.property, self.selection_data.clone())
+            let data: Vec<u8> = if ev.selection == self.primary_atom {
+                self.primary_data.clone()
+            } else if ev.selection == self.clipboard_atom {
+                self.clipboard_data.clone()
             } else {
-                (0, Vec::new())
-            }
+                Vec::new()
+            };
+            (ev.property, data)
         } else {
             (0, Vec::new())
         };
@@ -242,20 +253,21 @@ impl X11 {
         self.conn.flush().ok();
     }
 
-    pub fn request_paste(&mut self) {
+    pub fn request_paste(&mut self, selection: u32) {
         self.pending_paste = None;
+        self.paste_property = selection;
         let _ = self.conn.convert_selection(
             self.window,
-            self.primary_atom,
+            selection,
             self.utf8_string,
-            xproto::Atom::from(self.primary_atom),
+            xproto::Atom::from(selection),
             x11rb::CURRENT_TIME,
         );
         self.conn.flush().ok();
     }
 
     pub fn read_selection_notify(&mut self, ev: &xproto::SelectionNotifyEvent) {
-        if ev.selection != self.primary_atom || ev.property == 0 {
+        if ev.property != self.paste_property || ev.property == 0 {
             return;
         }
         let reply = self
