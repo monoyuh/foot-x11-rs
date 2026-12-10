@@ -306,18 +306,9 @@ impl Terminal {
         }
     }
 
-    fn resolve_color(&self, c: Color, inverse: bool) -> Rgb {
-        let c = if inverse {
-            match c {
-                Color::Default => Color::Rgb(self.bg),
-                Color::Indexed(i) => Color::Indexed(i),
-                Color::Rgb(r) => Color::Rgb(r),
-            }
-        } else {
-            c
-        };
+    fn resolve_color(&self, c: Color, is_bg: bool) -> Rgb {
         match c {
-            Color::Default => if inverse { self.fg } else { self.bg },
+            Color::Default => if is_bg { self.bg } else { self.fg },
             Color::Indexed(i) => color256(i),
             Color::Rgb(r) => r,
         }
@@ -328,9 +319,15 @@ impl Terminal {
             return (self.bg, self.bg);
         }
         if cell.attrs.inverse ^ self.reverse_video {
-            (self.resolve_color(cell.attrs.bg, true), self.resolve_color(cell.attrs.fg, true))
+            (
+                self.resolve_color(cell.attrs.bg, true),
+                self.resolve_color(cell.attrs.fg, false),
+            )
         } else {
-            (self.resolve_color(cell.attrs.fg, false), self.resolve_color(cell.attrs.bg, false))
+            (
+                self.resolve_color(cell.attrs.fg, false),
+                self.resolve_color(cell.attrs.bg, true),
+            )
         }
     }
 

@@ -107,10 +107,17 @@ pub fn key_sequence(x: &X11, detail: u8, state: u16, term: &Terminal) -> Vec<u8>
             }
             return format!("\x1b{}", body).into_bytes();
         }
-        if mods > 1 {
-            return with_mod(body);
+        if let Some(last) = body.strip_prefix('O') {
+            if mods > 1 {
+                return format!("\x1b[1;{}{}", mods, last).into_bytes();
+            }
+            return format!("\x1bO{}", last).into_bytes();
         }
-        return format!("\x1b{}", body).into_bytes();
+        let mut out = body.as_bytes().to_vec();
+        if state & MOD1 != 0 {
+            out.insert(0, 0x1b);
+        }
+        return out;
     }
 
     if let Some(body) = keypad(keysym, term.application_keypad) {
@@ -141,6 +148,7 @@ pub fn key_sequence(x: &X11, detail: u8, state: u16, term: &Terminal) -> Vec<u8>
         out.push(0x1b);
     }
     let s = xkbcommon::xkb::keysym_to_utf8(keysym);
+    let s = s.trim_end_matches('\0');
     if !s.is_empty() {
         out.extend_from_slice(s.as_bytes());
     }
