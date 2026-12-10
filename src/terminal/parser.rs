@@ -105,7 +105,9 @@ impl Parser {
         use State::*;
 
         // C1 8-bit controls, accepted everywhere except inside strings.
-        if matches!(self.state, OscString | ApcString | DcsPassthrough | DcsEscape) {
+        if matches!(self.state, OscString | ApcString | DcsPassthrough | DcsEscape)
+            || !self.utf8.is_empty()
+        {
             // handled below
         } else if b == 0x9f {
             self.apc.clear();
@@ -132,16 +134,25 @@ impl Parser {
         match self.state {
             Ground => {
                 match b {
-                    0x00..=0x17 | 0x19 | 0x1c..=0x1f => proc.execute(b),
+                    0x00..=0x17 | 0x19 | 0x1c..=0x1f => {
+                        self.utf8.clear();
+                        proc.execute(b);
+                    }
                     0x18 | 0x1a => {
+                        self.utf8.clear();
                         proc.execute(b);
                         self.state = Ground;
                     }
-                    0x1b => self.state = Escape,
-                    0x20..=0x7e => proc.print(b as char),
-                    0x7f => {}
-                    0x80..=0xff => {
+                    0x1b => {
                         self.utf8.clear();
+                        self.state = Escape;
+                    }
+                    0x20..=0x7e => {
+                        self.utf8.clear();
+                        proc.print(b as char);
+                    }
+                    0x7f => self.utf8.clear(),
+                    0x80..=0xff => {
                         self.utf8.push(b);
                         self.try_utf8(proc);
                     }
