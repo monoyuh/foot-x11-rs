@@ -1,13 +1,13 @@
 //! X11 connection, window and EWMH/ICCCM boilerplate.
 
 use anyhow::{anyhow, Result};
+use std::os::fd::AsRawFd;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     self, AtomEnum, ConnectionExt as _, CreateWindowAux, EventMask, ImageOrder, PropMode,
     WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
-use x11rb::COPY_FROM_PARENT;
 
 use crate::render::renderer::VisualInfo;
 
@@ -33,6 +33,43 @@ pub struct X11 {
 
 fn atom(conn: &RustConnection, name: &str) -> Result<u32> {
     Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom)
+}
+
+fn set_prop8(
+    conn: &RustConnection,
+    window: u32,
+    property: u32,
+    type_: u32,
+    data: &[u8],
+) -> Result<()> {
+    let len = data.len() as u32;
+    conn.change_property(PropMode::REPLACE, window, property, type_, 8, len, data)?
+        .check()?;
+    Ok(())
+}
+
+fn set_prop32(
+    conn: &RustConnection,
+    window: u32,
+    property: u32,
+    type_: u32,
+    data: &[u32],
+) -> Result<()> {
+    let mut bytes = Vec::with_capacity(data.len() * 4);
+    for v in data {
+        bytes.extend_from_slice(&v.to_ne_bytes());
+    }
+    conn.change_property(
+        PropMode::REPLACE,
+        window,
+        property,
+        type_,
+        32,
+        data.len() as u32,
+        &bytes,
+    )?
+    .check()?;
+    Ok(())
 }
 
 impl X11 {
@@ -103,34 +140,20 @@ impl X11 {
         let primary_atom = atom(&conn, "PRIMARY")?;
         let targets_atom = atom(&conn, "TARGETS")?;
 
-        conn.change_property32(
-            PropMode::REPLACE,
+        set_prop32(&conn, window, wm_protocols, AtomEnum::ATOM.into(), &[wm_delete])?;
+        set_prop8(&conn, window, net_wm_name, utf8_string, title.as_bytes())?;
+        set_prop8(
+            &conn,
             window,
-            wm_protocols,
-            AtomEnum::ATOM,
-            &[wm_delete],
-        )?;
-        conn.change_property8(
-            PropMode::REPLACE,
-            window,
-            net_wm_name,
-            utf8_string,
-            title.as_bytes(),
-        )?;
-        conn.change_property8(
-            PropMode::REPLACE,
-            window,
-            AtomEnum::WM_NAME,
-            AtomEnum::STRING,
+            AtomEnum::WM_NAME.into(),
+            AtomEnum::STRING.into(),
             title.as_bytes(),
         )?;
         conn.flush()?;
 
         let min = conn.setup().min_keycode;
         let max = conn.setup().max_keycode;
-        let mapping = conn
-            .get_keyboard_mapping(min, max - min + 1)?
-            .reply()?;
+        let mapping = conn.get_keyboard_mapping(min, max - min + 1)?.reply()?;
         let keysyms_per_key = mapping.keysyms_per_keycode as usize;
         let keysyms: Vec<Vec<u32>> = mapping
             .keysyms
@@ -164,33 +187,26 @@ impl X11 {
 
     pub fn set_title(&self, title: &str) -> Result<()> {
         let net_wm_name = atom(&self.conn, "_NET_WM_NAME")?;
-        self.conn.change_property8(
-            PropMode::REPLACE,
-            self.window,
-            net_wm_name,
-            self.utf8_string,
-            title.as_bytes(),
-        )?;
+        set_prop8(&self.conn, self.window, net_wm_name, self.utf8_string, title.as_bytes())?;
         self.conn.flush()?;
         Ok(())
     }
 
     pub fn set_selection(&mut self, which: u32, data: Vec<u8>) {
         self.selection_data = data;
-        self.conn
-            .set_selection_owner(self.window, which, x11rb::CURRENT_TIME)
-            .ok();
+        let _ = self
+            .conn
+            .set_selection_owner(self.window, which, x11rb::CURRENT_TIME);
         self.conn.flush().ok();
     }
 
     pub fn handle_selection_request(&self, ev: &xproto::SelectionRequestEvent) {
-        let targets = if ev.target == self.targets_atom {
-            vec![self.utf8_string, AtomEnum::STRING.into(), self.targets_atom]
-        } else {
-            vec![]
-        };
         let (property, data) = if ev.target == self.targets_atom {
-            (ev.property, bytemuck_u32(&targets))
+            let mut bytes = Vec::new();
+            for v in [self.utf8_string, AtomEnum::STRING.into(), self.targets_atom] {
+                bytes.extend_from_slice(&v.to_ne_bytes());
+            }
+            (ev.property, bytes)
         } else if ev.target == self.utf8_string || ev.target == AtomEnum::STRING.into() {
             if ev.selection == self.primary_atom || ev.selection == self.clipboard_atom {
                 (ev.property, self.selection_data.clone())
@@ -200,19 +216,26 @@ impl X11 {
         } else {
             (0, Vec::new())
         };
-        let _ = self.conn.selection_notify(
-            ev.requestor,
-            ev.time,
-            ev.selection,
-            if data.is_empty() { 0 } else { property },
-            ev.target,
-        );
+
+        let notify = xproto::SelectionNotifyEvent {
+            response_type: xproto::SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: ev.time,
+            requestor: ev.requestor,
+            selection: ev.selection,
+            target: ev.target,
+            property: if data.is_empty() { 0 } else { property },
+        };
+        let bytes: [u8; 32] = notify.into();
+        let _ = self.conn.send_event(false, ev.requestor, EventMask::NO_EVENT, bytes);
         if !data.is_empty() && property != 0 {
-            let _ = self.conn.change_property8(
+            let _ = self.conn.change_property(
                 PropMode::REPLACE,
                 ev.requestor,
                 property,
                 ev.target,
+                8,
+                data.len() as u32,
                 &data,
             );
         }
@@ -221,15 +244,13 @@ impl X11 {
 
     pub fn request_paste(&mut self) {
         self.pending_paste = None;
-        self.conn
-            .convert_selection(
-                self.window,
-                self.primary_atom,
-                self.utf8_string,
-                self.primary_atom,
-                x11rb::CURRENT_TIME,
-            )
-            .ok();
+        let _ = self.conn.convert_selection(
+            self.window,
+            self.primary_atom,
+            self.utf8_string,
+            xproto::Atom::from(self.primary_atom),
+            x11rb::CURRENT_TIME,
+        );
         self.conn.flush().ok();
     }
 
@@ -237,25 +258,18 @@ impl X11 {
         if ev.selection != self.primary_atom || ev.property == 0 {
             return;
         }
-        if let Ok(reply) = self
+        let reply = self
             .conn
             .get_property(false, self.window, ev.property, AtomEnum::ANY, 0, 1 << 20)
-            .and_then(|r| r.reply())
-        {
+            .ok()
+            .and_then(|c| c.reply().ok());
+        if let Some(reply) = reply {
             self.pending_paste = Some(reply.value);
-            self.conn.delete_property(self.window, ev.property).ok();
+            let _ = self.conn.delete_property(self.window, ev.property);
         }
     }
 
     pub fn fd(&self) -> std::os::fd::RawFd {
-        self.conn.get_file_descriptor()
+        self.conn.stream().as_raw_fd()
     }
-}
-
-fn bytemuck_u32(v: &[u32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(v.len() * 4);
-    for x in v {
-        out.extend_from_slice(&x.to_ne_bytes());
-    }
-    out
 }

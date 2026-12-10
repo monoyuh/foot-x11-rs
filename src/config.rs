@@ -36,7 +36,7 @@ fn default_cursor_style() -> String {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Config {
     pub font: String,
     #[serde(alias = "font-size")]
@@ -64,7 +64,7 @@ pub struct Config {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Colors {
     #[serde(alias = "foreground")]
     pub fg: String,
@@ -89,7 +89,7 @@ pub struct Colors {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct CursorColors {
     pub text: String,
     pub cursor: String,
@@ -181,6 +181,7 @@ impl Config {
             if path.exists() {
                 let text = std::fs::read_to_string(&path)
                     .with_context(|| format!("reading config {:?}", path))?;
+                let text = normalize_foot_ini(&text);
                 cfg = toml::from_str(&text)
                     .with_context(|| format!("parsing config {:?}", path))?;
             }
@@ -216,4 +217,53 @@ impl Config {
     pub fn bg(&self) -> Rgb {
         parse_color(&self.colors.bg)
     }
+}
+
+/// Foot's INI files allow bare string values, which strict TOML rejects.
+/// Quote bare values and strip `#` comments before handing the text to the
+/// TOML parser.
+fn normalize_foot_ini(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 64);
+    for line in text.lines() {
+        let mut quote: Option<char> = None;
+        let mut cut = line.len();
+        for (i, c) in line.char_indices() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => {}
+                None if c == '"' || c == '\'' => quote = Some(c),
+                None if c == '#' => {
+                    cut = i;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let line = &line[..cut];
+        if let Some((key, value)) = line.split_once('=') {
+            let v = value.trim();
+            let needs_quotes = !v.is_empty()
+                && !v.starts_with('"')
+                && !v.starts_with('\'')
+                && !v.starts_with('[')
+                && !v.starts_with('{')
+                && !v.starts_with(|c: char| c.is_ascii_digit() || c == '-')
+                && v != "true"
+                && v != "false";
+            if needs_quotes {
+                let escaped = v.replace('\\', "\\\\").replace('"', "\\\"");
+                out.push_str(key);
+                out.push_str(" = \"");
+                out.push_str(&escaped);
+                out.push_str("\"\n");
+            } else {
+                out.push_str(line);
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }

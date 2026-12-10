@@ -133,6 +133,7 @@ fn main() -> Result<()> {
     ];
     let mut last_blink = std::time::Instant::now();
     let mut focused = true;
+    let mut last_title = cfg.title.clone();
 
     while !pty.try_wait().is_some() {
         let n = unsafe {
@@ -163,6 +164,10 @@ fn main() -> Result<()> {
             if let Some(clip) = term.clipboard.take() {
                 x.set_selection(x.clipboard_atom, clip.into_bytes());
             }
+            if term.title != last_title {
+                x.set_title(&term.title)?;
+                last_title = term.title.clone();
+            }
         }
 
         if fds[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
@@ -177,7 +182,7 @@ fn main() -> Result<()> {
         while let Some(ev) = x.conn.poll_for_event()? {
             match ev {
                 Event::KeyPress(ev) => {
-                    let seq = input::key_sequence(&x, ev.detail, ev.state, &term);
+                    let seq = input::key_sequence(&x, ev.detail, ev.state.bits(), &term);
                     if !seq.is_empty() {
                         pty.write_all(&seq)?;
                     }
@@ -188,7 +193,7 @@ fn main() -> Result<()> {
                         4 | 5 => {
                             if term.mouse_mode.enabled() {
                                 let kind = if ev.detail == 4 { MouseKind::ScrollUp } else { MouseKind::ScrollDown };
-                                let seq = mouse_sequence(kind, 0, col, row, ev.state, term.mouse_mode.sgr());
+                                let seq = mouse_sequence(kind, 0, col, row, ev.state.bits(), term.mouse_mode.sgr());
                                 pty.write_all(&seq)?;
                             } else {
                                 if ev.detail == 4 {
@@ -201,7 +206,7 @@ fn main() -> Result<()> {
                         }
                         2 => {
                             if term.mouse_mode.enabled() {
-                                let seq = mouse_sequence(MouseKind::Press, 2, col, row, ev.state, term.mouse_mode.sgr());
+                                let seq = mouse_sequence(MouseKind::Press, 2, col, row, ev.state.bits(), term.mouse_mode.sgr());
                                 pty.write_all(&seq)?;
                             } else {
                                 x.request_paste();
@@ -209,7 +214,7 @@ fn main() -> Result<()> {
                         }
                         1 => {
                             if term.mouse_mode.enabled() {
-                                let seq = mouse_sequence(MouseKind::Press, 1, col, row, ev.state, term.mouse_mode.sgr());
+                                let seq = mouse_sequence(MouseKind::Press, 1, col, row, ev.state.bits(), term.mouse_mode.sgr());
                                 pty.write_all(&seq)?;
                             } else {
                                 term.selection.begin(Point { row: grid_row(&term, row as usize), col: col as usize });
@@ -218,7 +223,7 @@ fn main() -> Result<()> {
                         }
                         3 => {
                             if term.mouse_mode.enabled() {
-                                let seq = mouse_sequence(MouseKind::Press, 3, col, row, ev.state, term.mouse_mode.sgr());
+                                let seq = mouse_sequence(MouseKind::Press, 3, col, row, ev.state.bits(), term.mouse_mode.sgr());
                                 pty.write_all(&seq)?;
                             }
                         }
@@ -228,7 +233,7 @@ fn main() -> Result<()> {
                 Event::ButtonRelease(ev) => {
                     let (col, row) = mouse_col_row(&x, ev.event_x, ev.event_y, cw, ch);
                     if term.mouse_mode.enabled() {
-                        let seq = mouse_sequence(MouseKind::Release, ev.detail, col, row, ev.state, term.mouse_mode.sgr());
+                        let seq = mouse_sequence(MouseKind::Release, ev.detail, col, row, ev.state.bits(), term.mouse_mode.sgr());
                         pty.write_all(&seq)?;
                     } else if ev.detail == 1 && term.selection.selecting {
                         term.selection.finish();
@@ -241,11 +246,11 @@ fn main() -> Result<()> {
                 }
                 Event::MotionNotify(ev) => {
                     let (col, row) = mouse_col_row(&x, ev.event_x, ev.event_y, cw, ch);
-                    if term.selection.selecting && ev.state & 1 != 0 {
+                    if term.selection.selecting && ev.state.bits() & 1 != 0 {
                         term.selection.update(Point { row: grid_row(&term, row as usize), col: col as usize });
                         term.dirty = true;
                     } else if term.mouse_mode.enabled() {
-                        let seq = mouse_sequence(MouseKind::Motion, 0, col, row, ev.state, term.mouse_mode.sgr());
+                        let seq = mouse_sequence(MouseKind::Motion, 0, col, row, ev.state.bits(), term.mouse_mode.sgr());
                         pty.write_all(&seq)?;
                     }
                 }
@@ -304,7 +309,7 @@ fn main() -> Result<()> {
 
         if term.bell {
             term.bell = false;
-            x.conn.bell(0, x.window)?;
+            x.conn.bell(0)?;
         }
 
         if term.dirty {

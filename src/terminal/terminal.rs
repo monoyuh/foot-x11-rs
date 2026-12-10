@@ -52,6 +52,7 @@ pub struct Terminal {
     pub attrs: Attrs,
     pub default_attrs: Attrs,
     pub pending_wrap: bool,
+    pub last_char: Option<char>,
     pub fg: Rgb,
     pub bg: Rgb,
     pub palette: [Rgb; 16],
@@ -111,6 +112,7 @@ impl Terminal {
             attrs: default_attrs,
             default_attrs,
             pending_wrap: false,
+            last_char: None,
             fg,
             bg,
             palette,
@@ -249,6 +251,7 @@ impl Terminal {
             self.cursor_x += 1;
         }
 
+        self.last_char = Some(c);
         if self.cursor_x >= self.cols {
             if self.auto_wrap {
                 self.pending_wrap = true;
@@ -688,8 +691,9 @@ impl Terminal {
             b'Z' => self.back_tab(n),
             b'b' => {
                 let count = param(0, 1);
+                let c = self.last_char.unwrap_or(' ');
                 for _ in 0..count {
-                    self.put_char(' ');
+                    self.put_char(c);
                 }
             }
             b'c' => {

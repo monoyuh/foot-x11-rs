@@ -5,7 +5,7 @@ use x11rb::protocol::xproto;
 
 use crate::config::Config;
 use crate::render::font::{Fonts, Glyph};
-use crate::terminal::terminal::{Image, Terminal};
+use crate::terminal::terminal::Terminal;
 use crate::types::{CellKind, Color, Rgb, Underline};
 
 pub struct VisualInfo {
@@ -359,21 +359,21 @@ fn grid_row_for(term: &Terminal, screen_y: usize) -> usize {
 }
 
 fn selection_contains(sel: &crate::terminal::selection::Selection, row: usize, col: usize, term: &Terminal) -> bool {
-    let (a, b) = sel.ordered();
     if !sel.active {
         return false;
     }
-    let sb = term.grid.scrollback.len();
-    let screen_start = sb.saturating_sub(term.grid.view_offset);
-    let screen_row = screen_start + row;
-    if screen_row < sb {
-        // scrollback rows are addressed directly
-        row >= a.row && row <= b.row
-    } else {
-        let _ = screen_row;
-        (screen_row >= a.row && screen_row <= b.row)
-            && (col >= a.col.min(term.cols) && col <= b.col.max(0))
+    let (a, b) = sel.ordered();
+    let abs = grid_row_for(term, row);
+    if abs < a.row || abs > b.row {
+        return false;
     }
+    if abs == a.row && col < a.col {
+        return false;
+    }
+    if abs == b.row && col > b.col {
+        return false;
+    }
+    true
 }
 
 fn blend_with_root(bg: Rgb, opacity: f32) -> Rgb {
