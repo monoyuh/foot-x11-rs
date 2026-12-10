@@ -1,0 +1,23 @@
+[package]
+name = "foot-x11-rs"
+version = "0.1.0"
+edition = "2021"
+description = "A fast, lightweight terminal emulator for X11, written in Rust"
+license = "MIT"
+
+[dependencies]
+x11rb = { version = "0.13", features = ["cursor", "resource_manager"] }
+xkbcommon = "0.5"
+freetype-rs = "0.35"
+fontconfig = "0.9"
+nix = { version = "0.29", features = ["process", "term", "fs", "signal", "user", "socket"] }
+libc = "0.2"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+anyhow = "1"
+unicode-width = "0.2"
+base64 = "0.22"
+png = "0.17"
+thiserror = "2"
