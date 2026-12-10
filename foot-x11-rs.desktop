@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=foot (X11)
+Comment=Foot-inspired terminal ported to Xorg, written in Rust
+Exec=foot-x11-rs
+TryExec=foot-x11-rs
+Terminal=false
+Categories=System;TerminalEmulator;

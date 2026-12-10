@@ -131,7 +131,10 @@ impl KittyState {
 }
 
 fn decode_png(raw: &[u8]) -> Option<Vec<u32>> {
-    let decoder = png::Decoder::new(Cursor::new(raw));
+    let mut decoder = png::Decoder::new(Cursor::new(raw));
+    decoder.set_transformations(
+        png::Transformations::EXPAND | png::Transformations::STRIP_16,
+    );
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).ok()?;
