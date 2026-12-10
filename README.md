@@ -7,7 +7,7 @@ renders everything in software into a single X image per frame.
 ## Build (one command)
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/monoyuh/foot-x11-rs/main/build.sh | sh
+git clone https://github.com/monoyuh/foot-x11-rs.git && cd foot-x11-rs && ./build.sh
 ```
 
 Or, from a checkout:
